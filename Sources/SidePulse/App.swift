@@ -26,9 +26,6 @@ import SwiftUI
           Text(model.problem ?? "")
         }
     }.defaultSize(width: 800, height: 535)
-      .commands {
-        CommandGroup(after: .appInfo) { CheckUpdatesButton() }
-      }
     Window("Virtual SidePulse", id: "leds") {
       LightBar(
         source: Programs.preview {
@@ -40,8 +37,7 @@ import SwiftUI
     }.defaultSize(width: 420, height: 100).windowResizability(.contentSize)
     MenuBarExtra(
       "SidePulse · \(model.mode.label)",
-      systemImage: model.mode == .idle ? "waveform" : "waveform.circle.fill",
-      isInserted: model.menuBarInsertion
+      systemImage: model.mode == .idle ? "waveform" : "waveform.circle.fill"
     ) {
       MenuPanel().environmentObject(model)
     }

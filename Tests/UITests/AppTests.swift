@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class AppTests: XCTestCase {
@@ -517,10 +518,11 @@ extension AppTests {
 
 extension AppTests {
   func testMenuBarOpensWindowsAndQuitsCleanly() throws {
-    var value = try settings()
-    value["show_menu_bar_icon"] = true
-    try JSONSerialization.data(withJSONObject: value).write(
-      to: root.appendingPathComponent("settings.json"), options: .atomic)
+    // This fixture still contains the legacy hidden-icon preference.
+    let running = try XCTUnwrap(
+      NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.unipheas.SidePulseSwift.UITestHost").first)
+    XCTAssertEqual(running.activationPolicy, .accessory)
     let item = app.menuBars.statusItems.firstMatch
     XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription)
     item.click()
@@ -551,7 +553,7 @@ extension AppTests {
     try openNativeURL("sidepulse-native://settings")
     XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 8))
     // The test host uses an unreachable loopback feed: no release can be installed.
-    app.menuBars.menuBarItems["SidePulse"].click()
+    app.menuBars.statusItems.firstMatch.click()
     let check = app.menuItems["Check for Updates…"]
     XCTAssertTrue(check.waitForExistence(timeout: 5))
     XCTAssertTrue(check.isEnabled)
@@ -563,7 +565,7 @@ extension AppTests {
       predicate: NSPredicate(format: "exists == false"), object: dismiss)
     XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
     // Sparkle finishes its previous session asynchronously after the alert closes.
-    app.menuBars.menuBarItems["SidePulse"].click()
+    app.menuBars.statusItems.firstMatch.click()
     let ready = XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "enabled == true"), object: check)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)

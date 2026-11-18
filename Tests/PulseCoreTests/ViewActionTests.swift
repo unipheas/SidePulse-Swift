@@ -158,7 +158,6 @@ extension ViewActionTests {
     for (label, key, value) in [
       ("Mirror status on connected devices", "swift_mirror", false),
       ("Mirror LED states to paired phones", "swift_phone_mirror", true),
-      ("Show menu bar icon", "show_menu_bar_icon", false),
     ] {
       let toggle = try view.inspect().find(
         ViewType.Toggle.self, where: { try $0.labelView().text().string() == label })

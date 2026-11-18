@@ -12,10 +12,13 @@ struct MenuPanel: View {
     }
     Divider()
     Button("Open SidePulse") {
-      NSApp.activate(ignoringOtherApps: true)
+      NSApp.activate()
       openWindow(id: "main")
     }
-    Button("Open virtual LEDs") { openWindow(id: "leds") }
+    Button("Open virtual LEDs") {
+      NSApp.activate()
+      openWindow(id: "leds")
+    }
     Toggle(
       "Show notch lights",
       isOn: Binding(

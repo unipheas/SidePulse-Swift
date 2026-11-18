@@ -366,20 +366,6 @@ extension MacActionTests {
     XCTAssertNoThrow(try MacActions().refreshServices(executable, "fixture-4"))
   }
 
-  @MainActor func testMenuBarSceneChangesPersistAfterSceneReconciliation() async throws {
-    let model = Dashboard(discover: { [] }, outputInUse: { true }, poll: false)
-    XCTAssertTrue(model.menuBarInsertion.wrappedValue)
-    model.menuBarInsertion.wrappedValue = true
-    XCTAssertNil(try Settings.read()["show_menu_bar_icon"])
-    model.menuBarInsertion.wrappedValue = false
-    for _ in 0..<10 { await Task.yield() }
-    XCTAssertFalse(model.menuBarVisible)
-    XCTAssertEqual(try Settings.read()["show_menu_bar_icon"] as? Bool, false)
-    model.menuBarInsertion.wrappedValue = true
-    for _ in 0..<10 { await Task.yield() }
-    XCTAssertTrue(model.menuBarInsertion.wrappedValue)
-    XCTAssertEqual(try Settings.read()["show_menu_bar_icon"] as? Bool, true)
-  }
 }
 
 extension MacActionTests {

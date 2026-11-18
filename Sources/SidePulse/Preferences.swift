@@ -160,11 +160,6 @@ struct Preferences: View {
           ) { Text("Notch brightness") }.accessibilityIdentifier("notch-brightness")
         }
         Toggle(
-          "Show menu bar icon",
-          isOn: Binding(
-            get: { model.menuBarVisible },
-            set: { value in model.change { $0["show_menu_bar_icon"] = value } }))
-        Toggle(
           "Open at login",
           isOn: Binding(
             get: { model.login },

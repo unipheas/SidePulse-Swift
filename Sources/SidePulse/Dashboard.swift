@@ -66,15 +66,6 @@ import SwiftUI
   var appearance: AppAppearance {
     AppAppearance(rawValue: settings["appearance"] as? String ?? "auto") ?? .auto
   }
-  var menuBarVisible: Bool { settings["show_menu_bar_icon"] as? Bool ?? true }
-  var menuBarInsertion: Binding<Bool> {
-    Binding(get: { self.menuBarVisible }, set: menuBarVisibilityChanged)
-  }
-  func menuBarVisibilityChanged(_ visible: Bool) {
-    guard menuBarVisible != visible else { return }
-    // MenuBarExtra can report changes while SwiftUI is reconciling its scenes.
-    Task { @MainActor in change { $0["show_menu_bar_icon"] = visible } }
-  }
   func prepareInstallation(bundle: Bundle = .main) {
     guard bundle.bundleIdentifier == "com.unipheas.SidePulseSwift",
       let executable = bundle.executableURL,
