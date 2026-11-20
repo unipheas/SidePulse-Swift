@@ -1,9 +1,12 @@
+import AppKit
 import Foundation
 import IOKit.pwr_mgt
+import os
 
 /// One owner writes changed LED programs, including reconnects.
 public final class Output {
   private let programs: ProgramOutput
+  private let wake: OutputWake
   private let now: () -> Date
   private let lidClosed: () -> Bool?
   private var previousLid: Bool?
@@ -13,10 +16,17 @@ public final class Output {
   private var awakeRequest = AgentAwakeRequest()
   private var holdClosed = false
   private var assertion: IOPMAssertionID = 0
-  public init(
+  public convenience init(
     now: @escaping () -> Date = Date.init, lidClosed: @escaping () -> Bool? = Power.lidClosed,
     write: @escaping (Device, String) throws -> Void = { try $0.write($1) }
   ) {
+    self.init(now: now, lidClosed: lidClosed, wakeCenter: NSWorkspace.shared.notificationCenter, write: write)
+  }
+  init(
+    now: @escaping () -> Date, lidClosed: @escaping () -> Bool?,
+    wakeCenter: NotificationCenter, write: @escaping (Device, String) throws -> Void
+  ) {
+    self.wake = OutputWake(center: wakeCenter)
     self.now = now
     self.programs = ProgramOutput(now: now, write: write)
     self.lidClosed = lidClosed
@@ -54,6 +64,7 @@ public final class Output {
       reset()
       return
     }
+    if wake.consume() { programs.invalidateSent() }
     programs.retain(devices)
     let previewingBattery = powerPreview.update(battery: battery, settings: settings, now: now())
     let active = agentsActive ?? ![.done, .idle].contains(mode)
@@ -113,6 +124,32 @@ public final class Output {
   public static func legacyRunning() -> Bool {
     ["io.sidepulse.agentstatus", "io.sidepulse.service"].contains { label in
       (try? SystemCommand.run("/bin/launchctl", ["print", "gui/\(getuid())/\(label)"])) != nil
+    }
+  }
+}
+
+/// Coalesce notifications that arrive between ticks. The observer may run on a
+/// different thread than the GUI or service polling loop.
+private final class OutputWake: @unchecked Sendable {
+  private let center: NotificationCenter
+  private let pending = OSAllocatedUnfairLock(initialState: false)
+  private var observers: [NSObjectProtocol] = []
+
+  init(center: NotificationCenter) {
+    self.center = center
+    observers = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification].map {
+      center.addObserver(forName: $0, object: nil, queue: nil) { [weak self] _ in
+        self?.pending.withLock { $0 = true }
+      }
+    }
+  }
+
+  deinit { observers.forEach(center.removeObserver) }
+
+  func consume() -> Bool {
+    pending.withLock {
+      defer { $0 = false }
+      return $0
     }
   }
 }

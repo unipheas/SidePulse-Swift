@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ViewInspector
 import XCTest
@@ -164,6 +165,52 @@ final class OutputProfileTests: IsolatedTests {
     settings["swift_mirror"] = false
     try output.sync(devices: [moved, pro], mode: .done, settings: settings, battery: nil)
     XCTAssertEqual(sent.count, 4)
+  }
+
+  func testPhysicalOutputReappliesOnWakeButNotOnDisplaySleep() throws {
+    let dot = try volume("Dot")
+    let center = NotificationCenter()
+    var now = Date(timeIntervalSince1970: 100)
+    var writes = [String]()
+    var ready = true
+    let settings = settings()
+    let output = Output(now: { now }, lidClosed: { false }, wakeCenter: center) { _, program in
+      writes.append(program)
+      if !ready { throw PulseError("Device not ready") }
+    }
+    func sync() throws {
+      try output.sync(devices: [dot], mode: .working, settings: settings, battery: nil)
+    }
+    try sync()
+    let expected = try XCTUnwrap(writes.first)
+    center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+    center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+    try sync()
+    XCTAssertEqual(writes, [expected])
+
+    center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    try sync()
+    try sync()
+    XCTAssertEqual(writes, [expected, expected])
+
+    center.post(name: NSWorkspace.didWakeNotification, object: nil)
+    try sync()
+    try sync()
+    XCTAssertEqual(writes, Array(repeating: expected, count: 3))
+
+    ready = false
+    center.post(name: NSWorkspace.didWakeNotification, object: nil)
+    center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    XCTAssertThrowsError(try sync())
+    center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    try sync()
+    XCTAssertEqual(writes, Array(repeating: expected, count: 4))
+
+    ready = true
+    now.addTimeInterval(10)
+    try sync()
+    try sync()
+    XCTAssertEqual(writes, Array(repeating: expected, count: 5))
   }
 
   func testHardwareManualBatteryBrightnessAndLidPrecedenceArePreserved() throws {

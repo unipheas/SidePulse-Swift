@@ -17,6 +17,9 @@ public final class ProgramOutput {
     sent = sent.filter { key, _ in devices.contains { $0.id == key } }
     failed = failed.filter { key, _ in devices.contains { $0.id == key } }
   }
+  // Prior successful writes may no longer describe the hardware after wake.
+  // Preserve backoff for transports that are still unavailable.
+  func invalidateSent() { sent.removeAll() }
   public func forget(_ id: String) {
     sent[id] = nil
     failed[id] = nil
