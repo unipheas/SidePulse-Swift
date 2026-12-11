@@ -94,7 +94,8 @@ enum ReadChannel {
       return try Status(Array(UnsafeRawBufferPointer(start: buffer, count: 512)))
     }
     if firmware {
-      try uploadFirmware(payload, read: read, status: status, rebootQuiet: rebootQuiet)
+      try uploadFirmware(
+        payload, read: read, status: status, wait: { usleep(10_000) }, rebootQuiet: rebootQuiet)
     } else {
       try upload(payload, read: read, status: status)
     }
@@ -146,8 +147,7 @@ enum ReadChannel {
   static func uploadFirmware(
     _ payload: [UInt8], read: (Int) throws -> Void, status: () throws -> Status,
     uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-    wait: () -> Void = { usleep(10_000) },
-    rebootQuiet: () -> Void = { Thread.sleep(forTimeInterval: 5) }
+    wait: () -> Void, rebootQuiet: () -> Void
   ) throws {
     let initial = try status()
     guard initial.data[9] != 2, !payload.isEmpty, payload.count <= Int(initial.word(40)) else {

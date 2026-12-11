@@ -146,11 +146,19 @@ final class FirmwareTransportTests: IsolatedTests {
     let control = root.appendingPathComponent("setup.html")
     try Data(count: 19 * 512).write(to: control)
     var first = true
+    var delayedProbe = false
+    let start = ProcessInfo.processInfo.systemUptime
     try ReadChannel.upload(
       [1, 2, 3], root: root, firmware: true,
       readBytes: { _, buffer, count, offset in
         let symbol = Int(offset / 512)
         if symbol == 18 {
+          if receiver.probes > 0 && !delayedProbe {
+            receiver.probe = false
+            delayedProbe = true
+          } else {
+            receiver.probe = true
+          }
           let data = first ? [UInt8](repeating: 0, count: 512) : receiver.sector()
           first = false
           data.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: count) }
@@ -158,9 +166,9 @@ final class FirmwareTransportTests: IsolatedTests {
           do { try receiver.read(symbol) } catch { XCTFail("Fixture error: \(error)"); return -1 }
         }
         return count
-      }, rebootQuiet: { receiver.quiet += 1 })
+      })
     XCTAssertEqual(receiver.received, [1, 2, 3])
-    XCTAssertEqual(receiver.quiet, 1)
+    XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - start, 5)
   }
 
   func testNonfinalRetryAndDeviceRejection() throws {
@@ -185,6 +193,9 @@ final class FirmwareTransportTests: IsolatedTests {
       throw PulseError("fixture")
     }) {
       XCTAssertTrue($0.localizedDescription.contains("check its version before retrying"))
+    }
+    XCTAssertThrowsError(try Firmware.transfer(Data([123]), to: device)) {
+      XCTAssertTrue($0.localizedDescription.contains("Cannot open the Pro read channel"))
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
   }

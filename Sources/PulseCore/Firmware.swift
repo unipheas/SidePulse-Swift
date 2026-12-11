@@ -145,9 +145,7 @@ public enum Firmware {
 
   static func transfer(
     _ payload: Data, to device: Device,
-    proUpload: ([UInt8], URL) throws -> Void = {
-      try ReadChannel.upload($0, root: $1, firmware: true)
-    }
+    proUpload: ([UInt8], URL) throws -> Void = { try ReadChannel.upload($0, root: $1, firmware: true) }
   ) throws {
     try withLock(device.writeLock) {
       guard try Device.inspect(device.root, fileName: device.programFile) == device else {
