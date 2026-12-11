@@ -223,8 +223,9 @@ struct ProgramEditor: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        LightBar(source: source, count: count, compact: true, initialProgram: initialProgram).id(
-          replay)
+        LightBar(
+          source: source, count: count, compact: true, initialProgram: initialProgram, focused: true
+        ).id(replay)
         Spacer()
         Button {
           replay = UUID()

@@ -82,6 +82,7 @@ import QuartzCore
     animationLink?.invalidate()
     animationLink = nil
     window?.orderOut(nil)
+    lights.resetTransition()
   }
   deinit { animationLink?.invalidate() }
 }
@@ -94,8 +95,15 @@ import QuartzCore
   private var start: CFTimeInterval = 0
   private let gradient = CAGradientLayer()
   private var previousRGB = [UInt8]()
+  private var transitionRGB = [UInt8]()
+  private static let transitionDuration: CFTimeInterval = 0.12
 
-  func load(_ source: String) throws {
+  func resetTransition() {
+    previousRGB = []
+    transitionRGB = []
+  }
+
+  func load(_ source: String, at timestamp: CFTimeInterval = CACurrentMediaTime()) throws {
     let next = try LEDPreview(program: source, count: 8)
     if layer == nil {
       wantsLayer = true
@@ -105,8 +113,9 @@ import QuartzCore
       layer?.addSublayer(gradient)
     }
     simulator = next
-    start = CACurrentMediaTime()
-    previousRGB = []
+    start = timestamp
+    // Blend from the pixels actually shown, not a restarted or recolored copy of the old program.
+    transitionRGB = previousRGB
     layoutLights()
     render(at: start)
   }
@@ -127,8 +136,21 @@ import QuartzCore
   }
   func render(at timestamp: CFTimeInterval) {
     guard let simulator else { return }
-    let rgb = simulator.frame(milliseconds: max(0, Int((timestamp - start) * 1000)))
-    guard rgb.count == 24, rgb != previousRGB else { return }
+    let elapsed = max(0, timestamp - start)
+    let target = simulator.frame(milliseconds: Int(elapsed * 1000))
+    guard target.count == 24 else { return }
+    let rgb: [UInt8]
+    if transitionRGB.count == target.count, elapsed < Self.transitionDuration {
+      let progress = elapsed / Self.transitionDuration
+      let eased = progress * progress * (3 - 2 * progress)
+      rgb = zip(transitionRGB, target).map { from, to in
+        UInt8((Double(from) + (Double(to) - Double(from)) * eased).rounded())
+      }
+    } else {
+      transitionRGB = []
+      rgb = target
+    }
+    guard rgb != previousRGB else { return }
     previousRGB = rgb
     CATransaction.begin()
     CATransaction.setDisableActions(true)

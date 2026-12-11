@@ -1,3 +1,4 @@
+import QuartzCore
 import SwiftUI
 import ViewInspector
 import XCTest
@@ -14,10 +15,10 @@ final class ViewInitializationTests: IsolatedTests {
   }
 
   func testLightBarStartsItsClockAtConstructionAndPreservesPreviewArguments() throws {
-    let before = Date()
+    let before = CACurrentMediaTime()
     let view = LightBar(source: "#123456", count: 2, compact: true, initialProgram: "off")
-    let after = Date()
-    let start: Date = try initial("_start", in: view)
+    let after = CACurrentMediaTime()
+    let start: CFTimeInterval = try initial("_start", in: view)
     XCTAssertGreaterThanOrEqual(start, before)
     XCTAssertLessThanOrEqual(start, after)
     XCTAssertEqual(view.source, "#123456")
@@ -27,6 +28,11 @@ final class ViewInitializationTests: IsolatedTests {
     let defaults = LightBar(source: "off", count: 8)
     XCTAssertFalse(defaults.compact)
     XCTAssertNil(defaults.initialProgram)
+    XCTAssertEqual(view.minimumFrameInterval, 1.0 / 30)
+    XCTAssertEqual(defaults.minimumFrameInterval, 1.0 / 60)
+    XCTAssertEqual(
+      LightBar(source: "off", count: 2, compact: true, focused: true).minimumFrameInterval,
+      1.0 / 60)
   }
 
   func testProgramEditorPreservesItsBindingAndCreatesIndependentReplayIdentity() throws {

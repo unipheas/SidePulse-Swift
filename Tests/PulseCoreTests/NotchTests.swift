@@ -21,13 +21,37 @@ final class NotchTests: IsolatedTests {
     view.layout()
     XCTAssertEqual(view.layer?.cornerRadius, 8)
     XCTAssertEqual(gradient.frame, NSRect(x: 0, y: 0, width: 220, height: 5))
-    try view.load("#ABCDEF")
+    try view.load("#ABCDEF", at: 10)
+    view.render(at: 10.15)
     XCTAssertTrue(view.layer?.sublayers?.first === gradient)
     XCTAssertNotEqual(gradient.colors as? [CGColor], colors)
     view.hasNotch = false
     XCTAssertEqual(view.layer?.cornerRadius, 0)
     XCTAssertThrowsError(try view.load("not an animation"))
     XCTAssertEqual((gradient.colors as? [CGColor])?.count, 8)
+  }
+  @MainActor func testNotchCrossfadeStartsFromDisplayedColorsAndCanBeInterrupted() throws {
+    let view = NotchLights(frame: NSRect(x: 0, y: 0, width: 220, height: 37))
+    func firstLED() throws -> [CGFloat] {
+      let layer = try XCTUnwrap(view.layer?.sublayers?.first as? CAGradientLayer)
+      return try XCTUnwrap((layer.colors as? [CGColor])?.first?.components)
+    }
+    try view.load("brightness 128\n#FF0000", at: 10)
+    let dimRed = try firstLED()
+    XCTAssertEqual(dimRed, [128.0 / 255, 0, 0, 1])
+    try view.load("#0000FF", at: 11)
+    XCTAssertEqual(try firstLED(), dimRed)
+    view.render(at: 11.06)
+    let blend = try firstLED()
+    XCTAssertEqual(blend[0], 64.0 / 255, accuracy: 1.0 / 255)
+    XCTAssertEqual(blend[2], 128.0 / 255, accuracy: 1.0 / 255)
+    try view.load("#00FF00", at: 11.06)
+    XCTAssertEqual(try firstLED(), blend)
+    view.render(at: 11.19)
+    XCTAssertEqual(try firstLED(), [0, 1, 0, 1])
+    view.resetTransition()
+    try view.load("#112233", at: 12)
+    XCTAssertEqual(try firstLED(), [17.0 / 255, 34.0 / 255, 51.0 / 255, 1])
   }
   @MainActor func testNotchGeometrySupportsCameraHousingAndExternalScreens() {
     let screen = NSRect(x: 100, y: 200, width: 1600, height: 1000)

@@ -79,6 +79,20 @@ The installed 0.2.1 build (5) matches the packaged GUI, CLI, and classifier byte
 
 All five [CI jobs for the current production sources](https://github.com/unipheas/SidePulse-Swift/actions/runs/42378712699) passed on Apple Silicon and Intel, including the UI suite and both sanitizers. The subsequent test-only retry/backoff check passed locally and is included in the 100% line-coverage measurement.
 
+## Animation smoothness checks
+
+`swift test --filter 'AnimationSmoothnessTests|NotchTests|ViewInitializationTests'` exercises the
+firmware simulator at 60 Hz through multiple loops on the two- and eight-LED layouts. It checks the
+midpoint and peak of all three built-in idle fades, the Pro hybrid chase (including its wrap from
+LED 7 to LED 1), the fixed battery LED, and the program size limit with brightness applied. Notch
+tests use explicit timestamps to check that a transition starts from the last rendered colors,
+can be interrupted without a flash, and converges to the exact target.
+
+These checks do not measure frame presentation on a MacBook display or light output on physical
+LEDs. Before shipping a motion change, compare the same built-in preset on a Dot and a Pro at
+matching brightness, then compare idle → working → done under the notch. Custom programs are not
+rewritten and can still contain intentionally abrupt steps.
+
 ## Opt-in physical Dot acceptance
 
 After stopping all other SidePulse writers, set `SIDEPULSE_DOT_ACCEPTANCE=1` and

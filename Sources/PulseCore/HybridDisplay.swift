@@ -16,11 +16,15 @@ public enum HybridDisplay {
     let start = "0:\(color) \(clear)"
     switch mode {
     case .working, .tool, .progress:
-      let wave = (1...7).map { index in
-        let previous = index == 1 ? 7 : index - 1
-        return "\(previous):#000000 160ms none;\(index):#00E5FF 160ms none"
+      // Author the crossfade in the firmware language. The first step handles the
+      // wrap from LED 7 to 1 and clears leftovers from a prior mode without a black reset.
+      let wrap =
+        ["0:\(color)", "7:#000000 160ms cosine", "1:#00E5FF 160ms cosine"]
+        + (2...6).map { "\($0):#000000 160ms cosine" }
+      let wave = (2...7).map { index in
+        "\(index - 1):#000000 160ms cosine;\(index):#00E5FF 160ms cosine"
       }
-      return ([start] + wave + ["repeat"]).joined(separator: "\n")
+      return ([wrap.joined(separator: ";")] + wave + ["repeat"]).joined(separator: "\n")
     case .waiting, .blocked:
       let pulse = (1...7).map { "\($0):#FF9F1C 1600ms pulse" }.joined(separator: ";")
       return [start, pulse, "repeat"].joined(separator: "\n")
