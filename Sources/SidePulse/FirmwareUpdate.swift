@@ -24,7 +24,7 @@ import SwiftUI
   func update(_ device: Device, dry: Bool) async {
     guard !busy else { return }
     busy = true
-    status = "Checking firmware…"
+    status = dry ? "Checking firmware…" : "Updating firmware… Keep the device connected."
     defer { busy = false }
     do { status = try await upgrade(device, dry) } catch { status = error.localizedDescription }
   }

@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import IOKit.pwr_mgt
 
 public enum Firmware {
   static let limit = 4 * 1024 * 1024
@@ -131,18 +132,48 @@ public enum Firmware {
     if verified.version == device.firmware {
       return "Firmware \(verified.version) is already installed."
     }
-    guard try Device.inspect(device.root) == device else {
-      throw PulseError("Device changed during verification.")
-    }
-    let fd = open(
-      device.root.appendingPathComponent("FIRMWARE.BIN").path,
-      O_WRONLY | O_TRUNC | O_CREAT | O_NOFOLLOW, 0o600)
-    guard fd >= 0 else { throw PulseError("Cannot open firmware destination.") }
-    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    try handle.write(contentsOf: verified.payload)
-    try handle.synchronize()
-    try handle.close()
+    var assertion: IOPMAssertionID = 0
+    let held = IOPMAssertionCreateWithName(
+      kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+      IOPMAssertionLevel(kIOPMAssertionLevelOn), "SidePulse firmware transfer" as CFString,
+      &assertion) == kIOReturnSuccess
+    defer { if held { IOPMAssertionRelease(assertion) } }
+    try transfer(verified.payload, to: device)
     return
       "Firmware transferred. Leave the device connected for at least ten seconds, reconnect, then check its firmware version."
+  }
+
+  static func transfer(
+    _ payload: Data, to device: Device,
+    proUpload: ([UInt8], URL) throws -> Void = {
+      try ReadChannel.upload($0, root: $1, firmware: true)
+    }
+  ) throws {
+    try withLock(device.writeLock) {
+      guard try Device.inspect(device.root, fileName: device.programFile) == device else {
+        throw PulseError("Device changed during verification.")
+      }
+      // The Pro's emulated FAT volume can be smaller than its firmware receiver.
+      // Select the control channel before touching FIRMWARE.BIN on supported Pro firmware.
+      if device.model == "Pro",
+        device.firmware.compare("1.1.0", options: .numeric) != .orderedAscending
+      {
+        do { try proUpload(Array(payload), device.root) }
+        catch {
+          throw PulseError(
+            "Pro firmware transfer: \(error.localizedDescription) Keep the device connected "
+              + "for at least ten seconds, then reconnect and check its version before retrying.")
+        }
+        return
+      }
+      let fd = open(
+        device.root.appendingPathComponent("FIRMWARE.BIN").path,
+        O_WRONLY | O_TRUNC | O_CREAT | O_NOFOLLOW, 0o600)
+      guard fd >= 0 else { throw PulseError("Cannot open firmware destination.") }
+      let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+      try handle.write(contentsOf: payload)
+      try handle.synchronize()
+      try handle.close()
+    }
   }
 }

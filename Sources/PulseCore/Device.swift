@@ -56,13 +56,15 @@ public struct Device: Identifiable, Equatable, Sendable {
     var pro: ([UInt8], URL) throws -> Void = { try ReadChannel.upload($0, root: $1) }
     var dot: ([UInt8], URL) throws -> Void = { try DotChannel.upload($0, root: $1) }
   }
-  func write(_ source: String, transport: Transport) throws {
-    let program = try Programs.normalize(source)
+  var writeLock: URL {
     let digest = SHA256.hash(data: Data(root.resolvingSymlinksInPath().path.utf8)).map {
       String(format: "%02x", $0)
     }.joined()
-    let lock = Paths.home.appendingPathComponent(".cache/sidepulse/device-locks/" + digest)
-    try withLock(lock) {
+    return Paths.home.appendingPathComponent(".cache/sidepulse/device-locks/" + digest)
+  }
+  func write(_ source: String, transport: Transport) throws {
+    let program = try Programs.normalize(source)
+    try withLock(writeLock) {
       guard try Device.inspect(root, fileName: programFile) == self else {
         throw PulseError("The device changed before the write.")
       }

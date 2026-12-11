@@ -15,13 +15,15 @@ enum ReadChannel {
   static func bytes<T: FixedWidthInteger>(_ value: T) -> [UInt8] {
     withUnsafeBytes(of: value.bigEndian, Array.init)
   }
-  static func frame(id: UInt32, payload: [UInt8]) -> [Int] {
-    let name = Array("LEDS.LED".utf8)
+  static func frame(
+    id: UInt32, payload: [UInt8], total: Int? = nil, offset: Int = 0, firmware: Bool = false
+  ) -> [Int] {
+    let name = Array((firmware ? "FIRMWARE.BIN" : "LEDS.LED").utf8)
     var packet: [UInt8] = [1]
     packet += bytes(id)
     packet += [UInt8(name.count)] + name
-    packet += bytes(UInt32(payload.count))
-    packet += bytes(UInt32(0))
+    packet += bytes(UInt32(total ?? payload.count))
+    packet += bytes(UInt32(offset))
     packet += bytes(UInt16(payload.count))
     packet += payload
     packet += bytes(crc(packet))
@@ -47,13 +49,13 @@ enum ReadChannel {
       }
       data = decoded
       guard decoded.prefix(8).elementsEqual("READ2ME1".utf8), decoded[8] == 1, decoded[9] <= 4,
-        decoded[10] <= 8, decoded[11] <= 2,
+        decoded[10] <= 8, decoded[11] <= 3,
         UInt32(ReadChannel.crc(Array(decoded.prefix(62)))) == word(62, 2)
       else { throw PulseError("Invalid READ2ME status checksum or version.") }
     }
   }
   static func upload(
-    _ payload: [UInt8], root: URL,
+    _ payload: [UInt8], root: URL, firmware: Bool = false,
     allocate: (UnsafeMutablePointer<UnsafeMutableRawPointer?>, Int, Int) -> Int32 = posix_memalign,
     readBytes: (Int32, UnsafeMutableRawPointer, Int, off_t) -> Int = { pread($0, $1, $2, $3) }
   ) throws {
@@ -79,10 +81,22 @@ enum ReadChannel {
       else { throw PulseError("Incomplete control-sector read.") }
     }
     func status() throws -> Status {
+      // A status sector can be torn while the receiver updates it.
+      for _ in 0..<10 {
+        try read(18)
+        if let sample = try? Status(Array(UnsafeRawBufferPointer(start: buffer, count: 512))) {
+          return sample
+        }
+        usleep(10_000)
+      }
       try read(18)
       return try Status(Array(UnsafeRawBufferPointer(start: buffer, count: 512)))
     }
-    try upload(payload, read: read, status: status)
+    if firmware {
+      try uploadFirmware(payload, read: read, status: status)
+    } else {
+      try upload(payload, read: read, status: status)
+    }
   }
   static func upload(
     _ payload: [UInt8], read: (Int) throws -> Void, status: () throws -> Status,
@@ -93,21 +107,11 @@ enum ReadChannel {
     guard initial.data[9] != 2, !payload.isEmpty, payload.count <= 512,
       payload.count <= Int(initial.word(40))
     else { throw PulseError("Pro is busy or its read channel has insufficient capacity.") }
-    for symbol in start + [16] { try read(symbol) }
-    var deadline = uptime() + 1
-    while true {
-      let check = try status()
-      let delta = check.word(32) &- initial.word(32)
-      if delta == 7 && check.word(50) != initial.word(50) { break }
-      guard delta <= 7, uptime() < deadline else {
-        throw PulseError("Control-sector probe failed.")
-      }
-      wait()
-    }
+    try probe(initial, read: read, status: status, uptime: uptime, wait: wait)
     var id = UInt32.random(in: 1...UInt32.max)
     while id == initial.word(12) { id = UInt32.random(in: 1...UInt32.max) }
     for symbol in frame(id: id, payload: payload) { try read(symbol) }
-    deadline = uptime() + 3
+    let deadline = uptime() + 3
     repeat {
       let ack = try status()
       if ack.word(12) == id, ack.data[11] == 0, ack.data[9] == 3, ack.data[10] == 0,
@@ -119,5 +123,79 @@ enum ReadChannel {
       wait()
     } while uptime() < deadline
     throw PulseError("The Pro did not acknowledge the LED program.")
+  }
+
+  static func probe(
+    _ initial: Status, read: (Int) throws -> Void, status: () throws -> Status,
+    uptime: () -> TimeInterval, wait: () -> Void
+  ) throws {
+    for symbol in start + [16] { try read(symbol) }
+    let deadline = uptime() + 1
+    while true {
+      let check = try status()
+      let delta = check.word(32) &- initial.word(32)
+      if delta == 7 && check.word(50) != initial.word(50) { break }
+      guard delta <= 7, uptime() < deadline else {
+        throw PulseError("Control-sector probe failed.")
+      }
+      wait()
+    }
+  }
+
+  static func uploadFirmware(
+    _ payload: [UInt8], read: (Int) throws -> Void, status: () throws -> Status,
+    uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    wait: () -> Void = { usleep(10_000) },
+    rebootQuiet: () -> Void = { Thread.sleep(forTimeInterval: 5) }
+  ) throws {
+    let initial = try status()
+    guard initial.data[9] != 2, !payload.isEmpty, payload.count <= Int(initial.word(40)) else {
+      throw PulseError("Pro is busy or its firmware receiver has insufficient capacity.")
+    }
+    try probe(initial, read: read, status: status, uptime: uptime, wait: wait)
+    var id = UInt32.random(in: 1...UInt32.max)
+    while id == initial.word(12) { id = UInt32.random(in: 1...UInt32.max) }
+    func matches(_ ack: Status) -> Bool {
+      ack.word(12) == id && ack.word(16) == payload.count && ack.data[11] == 2
+    }
+    var sentFinal = false
+    defer { if sentFinal { rebootQuiet() } }
+    for offset in stride(from: 0, to: payload.count, by: 512) {
+      let end = min(offset + 512, payload.count)
+      let symbols = frame(
+        id: id, payload: Array(payload[offset..<end]), total: payload.count, offset: offset,
+        firmware: true)
+      sentFinal = end == payload.count
+      // Do not replay the final frame: a lost acknowledgement can mean the Pro is rebooting.
+      let attempts = sentFinal ? 1 : 4
+      var acknowledged = false
+      for _ in 0..<attempts {
+        for symbol in symbols { try read(symbol) }
+        let deadline = uptime() + (sentFinal ? 30 : 2)
+        repeat {
+          let ack = try status()
+          if matches(ack) {
+            guard ack.data[9] != 4 else {
+              throw PulseError("Pro rejected the firmware (receiver error \(ack.data[10])).")
+            }
+            if sentFinal {
+              if ack.data[9] == 3 {
+                guard ack.data[10] == 0, ack.word(20) == payload.count,
+                  ack.word(44, 2) == UInt32(crc(payload))
+                else { throw PulseError("Pro firmware acknowledgement did not match the image.") }
+                acknowledged = true
+                break
+              }
+            } else if ack.data[10] == 0, ack.word(20) >= end {
+              acknowledged = true
+              break
+            }
+          }
+          wait()
+        } while uptime() < deadline
+        if acknowledged { break }
+      }
+      guard acknowledged else { throw PulseError("Pro did not acknowledge firmware at byte \(offset).") }
+    }
   }
 }

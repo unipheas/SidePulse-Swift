@@ -17,6 +17,10 @@ The app writes its settings under `~/Library/Application Support/SidePulse`. Exi
 
 Use the appearance icon at the top right of the window to choose **Auto**, **Light**, or **Dark**. Auto follows macOS; an explicit choice applies throughout SidePulse and is remembered after relaunch.
 
+## Firmware updates
+
+In **Devices**, choose **Check firmware** to verify the published package without installing it, or **Update firmware…** to transfer it to the selected device. Pro devices on firmware 1.1.0 and newer use the Pro control channel rather than storing the whole image on their small mounted drive. The Dot uses its writable drive. Keep the device connected during the transfer and for at least ten seconds after it finishes. Reconnect it, then check the firmware version in Devices. If the transfer reports an error after sending data, check the installed version before trying again.
+
 ## Command line
 
 The app includes a standalone CLI. For the examples below, set a shell variable to its installed path.
