@@ -19,6 +19,12 @@ public enum Paths {
     }
     return home.appendingPathComponent("Library/Application Support/SidePulse")
   }
+  static func claudeConfig(home: URL = home) -> URL {
+    if let path = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"], !path.isEmpty {
+      return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+    }
+    return home.appendingPathComponent(".claude", isDirectory: true)
+  }
   static func xdg(_ name: String, fallback: String) -> URL {
     if let value = ProcessInfo.processInfo.environment[name], !value.isEmpty {
       return URL(fileURLWithPath: value)

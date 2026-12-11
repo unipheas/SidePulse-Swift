@@ -9,12 +9,15 @@ final class TranscriptReader {
       nextScan = now.addingTimeInterval(5)
       var next = [URL: Entry]()
       let enabled = settings["transcript_monitoring"] as? [String: Bool] ?? [:]
-      for (provider, path) in [("codex", ".codex/sessions"), ("claude", ".claude/projects")]
-      where enabled[provider] == true {
+      let locations = [
+        ("codex", Paths.home.appendingPathComponent(".codex/sessions")),
+        ("claude", Paths.claudeConfig().appendingPathComponent("projects")),
+      ]
+      for (provider, path) in locations where enabled[provider] == true {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard
           let walker = FileManager.default.enumerator(
-            at: Paths.home.appendingPathComponent(path), includingPropertiesForKeys: Array(keys),
+            at: path, includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles])
         else { continue }
         var recent = [(URL, Date, Int)]()

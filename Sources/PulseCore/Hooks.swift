@@ -32,17 +32,25 @@ public enum Hooks {
     "grok": ".grok/hooks/sidepulse-swift.json", "cursor": ".cursor/hooks.json",
     "junie": ".junie/config.json",
   ]
+  private static func configURL(_ provider: String, relative: String, home: URL) -> URL {
+    if provider == "claude" {
+      return Paths.claudeConfig(home: home).appendingPathComponent("settings.json")
+    }
+    return home.appendingPathComponent(relative)
+  }
   public static func diagnostics(home: URL = Paths.home) -> [HookDiagnostic] {
     providers.compactMap { provider in
       guard let path = configs[provider] else { return nil }
-      let url = home.appendingPathComponent(path)
+      let url = configURL(provider, relative: path, home: home)
       let text = try? String(contentsOf: url, encoding: .utf8)
       let installed =
         text?.contains(provider == "codex" ? "# BEGIN SidePulse Swift hooks" : "# sidepulse-swift")
         == true
+      let disabled = provider == "claude" && (try? object(url)["disableAllHooks"] as? Bool) == true
       return HookDiagnostic(
         provider: provider, path: url.path,
-        status: installed ? "installed" : (text == nil ? "missing" : "unconfigured"))
+        status: disabled ? "disabled in Claude settings" :
+          (installed ? "installed" : (text == nil ? "missing" : "unconfigured")))
     }
   }
   public static func configure(
@@ -51,7 +59,7 @@ public enum Hooks {
     guard let relative = configs[provider], let names = events[provider] else {
       throw PulseError("Choose one of: \(providers.joined(separator: ", ")).")
     }
-    let file = home.appendingPathComponent(relative)
+    let file = configURL(provider, relative: relative, home: home)
     try withLock(Paths.support.appendingPathComponent("hooks.lock")) {
       let exists = FileManager.default.fileExists(atPath: file.path)
       if !install && !exists { return }

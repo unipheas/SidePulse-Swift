@@ -48,6 +48,51 @@ final class ProviderStopErrorTests: IsolatedTests {
       (remaining.first?["hooks"] as? [JSONObject])?.first?["command"] as? String, "echo keep")
   }
 
+  func testCustomClaudeProfileUsesItsOwnHooksDiagnosticsAndTranscripts() throws {
+    let key = "CLAUDE_CONFIG_DIR"
+    let before = ProcessInfo.processInfo.environment[key]
+    defer {
+      if let before { setenv(key, before, 1) } else { unsetenv(key) }
+    }
+    let profile = root.appendingPathComponent("work profile")
+    setenv(key, profile.path, 1)
+    let standard = Paths.home.appendingPathComponent(".claude/settings.json")
+    try saveObject(["untouched": true], to: standard)
+    let beforeData = try Data(contentsOf: standard)
+    let settings = profile.appendingPathComponent("settings.json")
+    try saveObject(["disableAllHooks": true, "sentinel": 7], to: settings)
+    let cli = root.appendingPathComponent("tools/sidepulsectl")
+    try Hooks.configure("claude", executable: cli, install: true)
+    func report() throws -> HookDiagnostic {
+      try XCTUnwrap(Hooks.diagnostics().first { $0.provider == "claude" })
+    }
+    XCTAssertEqual(try report().path, settings.path)
+    XCTAssertEqual(try report().status, "disabled in Claude settings")
+    XCTAssertEqual(try Data(contentsOf: standard), beforeData)
+
+    var profileSettings = try object(settings)
+    XCTAssertEqual(profileSettings["disableAllHooks"] as? Bool, true)
+    XCTAssertEqual(profileSettings["sentinel"] as? Int, 7)
+    profileSettings.removeValue(forKey: "disableAllHooks")
+    try saveObject(profileSettings, to: settings)
+    XCTAssertEqual(try report().status, "installed")
+
+    let id = "deadcafe-0000-4000-8000-000000000001"
+    let folder = profile.appendingPathComponent("projects/repo")
+    try Paths.directory(folder)
+    let transcript = folder.appendingPathComponent(id + ".jsonl")
+    let event: JSONObject = ["type": "user", "timestamp": Events.timestamp(Date())]
+    try JSONSerialization.data(withJSONObject: event).write(to: transcript)
+    XCTAssertEqual(
+      TranscriptReader().read(settings: ["transcript_monitoring": ["claude": true]]).first?.session,
+      id)
+    try Hooks.configure("claude", executable: cli, install: false)
+    XCTAssertEqual(try report().status, "unconfigured")
+    XCTAssertEqual(try Data(contentsOf: standard), beforeData)
+    setenv(key, "", 1)
+    XCTAssertEqual(try report().path, standard.path)
+  }
+
   func testClaudeFailureErrorsRemainBlockedInsteadOfDoneOrBackgroundWork() throws {
     for error in [
       "rate_limit", "overloaded", "authentication_failed", "billing_error", "server_error",
