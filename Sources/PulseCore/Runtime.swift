@@ -147,9 +147,10 @@ private final class OutputWake: @unchecked Sendable {
   deinit { observers.forEach(center.removeObserver) }
 
   func consume() -> Bool {
-    pending.withLock {
-      defer { $0 = false }
-      return $0
+    pending.withLock { isPending in
+      let wasPending = isPending
+      isPending = false
+      return wasPending
     }
   }
 }
