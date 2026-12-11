@@ -3,12 +3,12 @@
     <channel>
         <title>SidePulse</title>
         <item>
-            <title>0.2.5</title>
-            <pubDate>Tue, 01 Dec 2026 16:46:14 +0000</pubDate>
-            <sparkle:version>10</sparkle:version>
-            <sparkle:shortVersionString>0.2.5</sparkle:shortVersionString>
+            <title>0.2.6</title>
+            <pubDate>Fri, 11 Dec 2026 16:43:15 +0000</pubDate>
+            <sparkle:version>11</sparkle:version>
+            <sparkle:shortVersionString>0.2.6</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/unipheas/SidePulse-Swift/releases/download/v0.2.5/SidePulse-macOS.zip" length="9883050" type="application/octet-stream" sparkle:edSignature="4kj3w0MuR8RmZQpqI3A3FHuvhBDVS1h1MZm8Lz1kqCTMKzvdgqqzh0zSQVaNuRquBrXPo5nnhr9DajZtcRbdCw==" />
+            <enclosure url="https://github.com/unipheas/SidePulse-Swift/releases/download/v0.2.6/SidePulse-macOS.zip" length="9888205" type="application/octet-stream" sparkle:edSignature="wLNzlcl9k0ZYnJRB8reCYDg9CunFFQkrXd3Vnff8Vli7YrshMacPh/wzF/OVpsA53sPrY+qg3kWM33LsNjRrBw==" />
         </item>
     </channel>
 </rss>
