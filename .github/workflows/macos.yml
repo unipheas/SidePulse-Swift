@@ -32,7 +32,9 @@ jobs:
       - name: Exercise packaged CLI and resources
         run: |
           cli="dist/SidePulse.app/Contents/MacOS/sidepulsectl"
-          "$cli" --version
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/SidePulse.app/Contents/Info.plist)
+          test "$("$cli" --version)" = "SidePulse $version"
+          test "$("$cli" agent-monitor --version)" = "SidePulse $version"
           "$cli" animations | grep -Fx cyan-roll-8
           export SIDEPULSE_SWIFT_HOME="$RUNNER_TEMP/sidepulse-settings"
           printf '%s' '{"hook_event_name":"Stop","session_id":"test"}' | "$cli" hook-log --provider codex

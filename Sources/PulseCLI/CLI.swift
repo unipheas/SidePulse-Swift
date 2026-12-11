@@ -1,6 +1,8 @@
 import Foundation
 import PulseCore
 
+private let versionBanner = "SidePulse 0.2.6"
+
 enum Args {
   static var words = initial(CommandLine.arguments)
   static func initial(_ arguments: [String]) -> [String] {
@@ -118,7 +120,7 @@ enum Args {
       try launch(
         "/usr/bin/open", ["sidepulse-native://updates"])
     case "help", "-h", "--help": print(help)
-    case "version", "--version", "-V": print("SidePulse 0.2.4")
+    case "version", "--version", "-V": print(versionBanner)
     case "devices": try listDevices()
     case "firmware":
       switch try Args.require("version or upgrade") {
@@ -161,7 +163,7 @@ enum Args {
         Args.words.insert("hook-log", at: 0)
         try await run()
       case "install", "uninstall": try configure(install: sub == "install")
-      case "version", "--version", "-V": print("SidePulse 0.2.4")
+      case "version", "--version", "-V": print(versionBanner)
       case "help", "--help", "-h": print(help)
       case "doctor":
         let json = Args.flag("--json")
