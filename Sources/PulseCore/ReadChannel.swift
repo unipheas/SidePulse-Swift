@@ -57,7 +57,8 @@ enum ReadChannel {
   static func upload(
     _ payload: [UInt8], root: URL, firmware: Bool = false,
     allocate: (UnsafeMutablePointer<UnsafeMutableRawPointer?>, Int, Int) -> Int32 = posix_memalign,
-    readBytes: (Int32, UnsafeMutableRawPointer, Int, off_t) -> Int = { pread($0, $1, $2, $3) }
+    readBytes: (Int32, UnsafeMutableRawPointer, Int, off_t) -> Int = { pread($0, $1, $2, $3) },
+    rebootQuiet: () -> Void = { Thread.sleep(forTimeInterval: 5) }
   ) throws {
     let file = root.appendingPathComponent("setup.html")
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
@@ -93,7 +94,7 @@ enum ReadChannel {
       return try Status(Array(UnsafeRawBufferPointer(start: buffer, count: 512)))
     }
     if firmware {
-      try uploadFirmware(payload, read: read, status: status)
+      try uploadFirmware(payload, read: read, status: status, rebootQuiet: rebootQuiet)
     } else {
       try upload(payload, read: read, status: status)
     }

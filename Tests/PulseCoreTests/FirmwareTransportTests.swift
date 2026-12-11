@@ -12,6 +12,10 @@ final class FirmwareTransportTests: IsolatedTests {
     var capacity: UInt32 = 200_000
     var dropFinalAcknowledgement = false
     var corruptChecksum = false
+    var reject = false
+    var dropNonfinal = false
+    var dropped = false
+    var probes = 0
     var probe = true
     var id: UInt32 = 0
     var total: UInt32 = 0
@@ -25,6 +29,7 @@ final class FirmwareTransportTests: IsolatedTests {
       let preamble = ReadChannel.start + [16]
       if wire == preamble {
         wire.removeAll()
+        probes += 1
         return
       }
       guard wire.suffix(6).elementsEqual(ReadChannel.end), wire.count > 20 else { return }
@@ -49,9 +54,13 @@ final class FirmwareTransportTests: IsolatedTests {
       XCTAssertEqual(Int(uint(22, 4)), received.count)
       let length = Int(uint(26, 2))
       XCTAssertTrue((1...512).contains(length))
+      if length + received.count < total && dropNonfinal && !dropped {
+        dropped = true
+        return
+      }
       received.append(contentsOf: bytes[28..<(28 + length)])
       target = 2
-      state = 1
+      state = reject ? 4 : 1
       if received.count == total {
         finalFrames += 1
         if !dropFinalAcknowledgement {
@@ -61,11 +70,12 @@ final class FirmwareTransportTests: IsolatedTests {
       }
     }
 
-    func status() throws -> ReadChannel.Status {
+    func sector() -> [UInt8] {
       var bytes = [UInt8](repeating: 0, count: 64)
       bytes.replaceSubrange(0..<8, with: "READ2ME1".utf8)
       bytes[8] = 1
       bytes[9] = state
+      bytes[10] = reject && id != 0 ? 3 : 0
       bytes[11] = target
       func put<T: FixedWidthInteger>(_ value: T, _ offset: Int) {
         let raw = ReadChannel.bytes(value)
@@ -74,20 +84,20 @@ final class FirmwareTransportTests: IsolatedTests {
       put(id, 12)
       put(total, 16)
       put(UInt32(received.count), 20)
-      put(UInt32(probe && time > 0 ? 7 : 0), 32)
+      put(UInt32(probe && probes > 0 ? 7 : 0), 32)
       put(capacity, 40)
       put(finalCheck, 44)
-      put(UInt32(probe && time > 0 ? 1 : 0), 50)
+      put(UInt32(probe && probes > 0 ? 1 : 0), 50)
       put(ReadChannel.crc(Array(bytes.prefix(62))), 62)
       var sector = [UInt8](repeating: 0, count: 512)
       let encoded = "<!--READ2ME1:" + bytes.map { String(format: "%02x", $0) }.joined() + "-->\n"
       sector.replaceSubrange(256..<(256 + encoded.utf8.count), with: encoded.utf8)
-      return try ReadChannel.Status(sector)
+      return sector
     }
 
     func upload(_ image: [UInt8]) throws {
       try ReadChannel.uploadFirmware(
-        image, read: read, status: status, uptime: { self.time }, wait: { self.time += 0.1 },
+        image, read: read, status: { try ReadChannel.Status(self.sector()) }, uptime: { self.time }, wait: { self.time += 0.1 },
         rebootQuiet: { self.quiet += 1 })
     }
   }
@@ -130,4 +140,53 @@ final class FirmwareTransportTests: IsolatedTests {
       XCTAssertEqual(receiver.quiet, 0)
     }
   }
+
+  func testRealDescriptorRouteRetriesTornStatusAndUsesFirmwareTarget() throws {
+    let receiver = Receiver()
+    let control = root.appendingPathComponent("setup.html")
+    try Data(count: 19 * 512).write(to: control)
+    var first = true
+    try ReadChannel.upload(
+      [1, 2, 3], root: root, firmware: true,
+      readBytes: { _, buffer, count, offset in
+        let symbol = Int(offset / 512)
+        if symbol == 18 {
+          let data = first ? [UInt8](repeating: 0, count: 512) : receiver.sector()
+          first = false
+          data.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: count) }
+        } else {
+          do { try receiver.read(symbol) } catch { XCTFail("Fixture error: \(error)"); return -1 }
+        }
+        return count
+      }, rebootQuiet: { receiver.quiet += 1 })
+    XCTAssertEqual(receiver.received, [1, 2, 3])
+    XCTAssertEqual(receiver.quiet, 1)
+  }
+
+  func testNonfinalRetryAndDeviceRejection() throws {
+    let receiver = Receiver()
+    receiver.dropNonfinal = true
+    try receiver.upload([UInt8](repeating: 12, count: 513))
+    XCTAssertTrue(receiver.dropped)
+    XCTAssertEqual(receiver.received.count, 513)
+    XCTAssertEqual(receiver.finalFrames, 1)
+    let rejecting = Receiver()
+    rejecting.reject = true
+    XCTAssertThrowsError(try rejecting.upload([UInt8](repeating: 12, count: 513))) {
+      XCTAssertTrue($0.localizedDescription.contains("receiver error 3"))
+    }
+    XCTAssertEqual(rejecting.finalFrames, 0)
+  }
+
+  func testProFailureDoesNotFallBackToWritingDrive() throws {
+    let device = try volume(version: "1.1.0")
+    let target = device.root.appendingPathComponent("FIRMWARE.BIN")
+    XCTAssertThrowsError(try Firmware.transfer(Data([123]), to: device) { _, _ in
+      throw PulseError("fixture")
+    }) {
+      XCTAssertTrue($0.localizedDescription.contains("check its version before retrying"))
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+  }
+
 }
