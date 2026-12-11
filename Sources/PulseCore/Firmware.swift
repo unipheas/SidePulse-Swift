@@ -34,9 +34,9 @@ public enum Firmware {
     }
     return data
   }
-  static func verifyZIP(_ file: URL, device: Device) throws
-    -> (version: String, payload: Data, dotRevision: Int?)
-  {
+  typealias Image = (version: String, payload: Data, dotRevision: Int?)
+
+  static func verifyZIP(_ file: URL, device: Device) throws -> Image {
     let name = file.deletingPathExtension().lastPathComponent
     let pattern = "^sidepulse-" + device.model.lowercased() + #"-[0-9]+\.[0-9]+\.[0-9]+-ota$"#
     guard name.range(of: pattern, options: .regularExpression) != nil, file.pathExtension == "zip",
@@ -118,15 +118,39 @@ public enum Firmware {
   static func upgrade(
     _ device: Device, version: String?, file: String?, dryRun: Bool,
     fetch: (String) async throws -> Data,
-    dotRevision: (Device) -> Int? = { DotChannel.firmwareRevision($0) }
+    dotRevision: (Device) -> Int? = { DotChannel.firmwareRevision($0) },
+    proReceiver: (URL) throws -> ReadChannel.Status = ReadChannel.receiverStatus
   ) async throws -> String {
     guard file == nil || version == nil else { throw PulseError("Choose a version or a file.") }
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try Paths.directory(temporary)
     defer { try? FileManager.default.removeItem(at: temporary) }
-    let url: URL
+    var receiver: ReadChannel.Status?
+    var skipped: (version: String, size: Int, capacity: UInt32)?
+    func fits(_ image: Image) throws -> Bool {
+      guard device.model == "Pro",
+        device.firmware.compare("1.1.0", options: .numeric) != .orderedAscending,
+        image.version.compare(device.firmware, options: .numeric) == .orderedDescending
+      else { return true }
+      let status = try receiver ?? proReceiver(device.root)
+      receiver = status
+      let capacity = status.word(40)
+      if file == nil, version == nil, status.data[9] != 2, image.payload.count > capacity {
+        if skipped == nil { skipped = (image.version, image.payload.count, capacity) }
+        return false
+      }
+      try ReadChannel.checkFirmwareReceiver(status, payloadSize: image.payload.count)
+      return true
+    }
+    var explanation: String {
+      guard let skipped else { return "" }
+      return " Firmware \(skipped.version) needs \(skipped.size) bytes; this Pro supports "
+        + "\(skipped.capacity)."
+    }
+    let verified: Image
     if let file {
-      url = URL(fileURLWithPath: file)
+      verified = try verifyZIP(URL(fileURLWithPath: file), device: device)
+      _ = try fits(verified)
     } else {
       let valid = #"^[0-9]+\.[0-9]+\.[0-9]+$"#
       let versions: [String]
@@ -145,7 +169,7 @@ public enum Firmware {
           return v.range(of: valid, options: .regularExpression) != nil ? v : nil
         }.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
       }
-      var selected: URL?
+      var selected: Image?
       for release in versions {
         let base =
           "https://raw.githubusercontent.com/inteliwear/sidepulse/main/firmware/v" + release
@@ -156,13 +180,14 @@ public enum Firmware {
         guard digest(data) == expected else { throw PulseError("Firmware ZIP checksum mismatch.") }
         let path = temporary.appendingPathComponent(name)
         try data.write(to: path)
-        selected = path
-        break
+        let image = try verifyZIP(path, device: device)
+        if try fits(image) { selected = image; break }
       }
-      guard let selected else { throw PulseError("No compatible firmware release.") }
-      url = selected
+      guard let selected else {
+        throw PulseError("No compatible firmware release." + explanation)
+      }
+      verified = selected
     }
-    let verified = try verifyZIP(url, device: device)
     guard verified.version.compare(device.firmware, options: .numeric) != .orderedAscending else {
       throw PulseError("Firmware downgrade refused.")
     }
@@ -170,10 +195,10 @@ public enum Firmware {
       if verified.version != device.firmware {
         try checkDotRevision(verified.dotRevision, device: device, detect: dotRevision)
       }
-      return "Verified SidePulse \(device.model) firmware \(verified.version) (dry run)."
+      return "Verified SidePulse \(device.model) firmware \(verified.version) (dry run)." + explanation
     }
     if verified.version == device.firmware {
-      return "Firmware \(verified.version) is already installed."
+      return "Firmware \(verified.version) is already installed." + explanation
     }
     var assertion: IOPMAssertionID = 0
     let held = IOPMAssertionCreateWithName(
@@ -185,7 +210,8 @@ public enum Firmware {
       try checkDotRevision(verified.dotRevision, device: device, detect: dotRevision)
     })
     return
-      "Firmware transferred. Leave the device connected for at least ten seconds, reconnect, then check its firmware version."
+      "Firmware \(verified.version) transferred. Leave the device connected for at least ten seconds, "
+      + "reconnect, then check its firmware version." + explanation
   }
 
   static func transfer(

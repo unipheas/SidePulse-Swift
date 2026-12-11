@@ -19,7 +19,7 @@ Use the appearance icon at the top right of the window to choose **Auto**, **Lig
 
 ## Firmware updates
 
-In **Devices**, choose **Check firmware** to verify the published package without installing it, or **Update firmware…** to transfer it to the selected device. Pro devices on firmware 1.1.0 and newer use the Pro control channel rather than storing the whole image on their small mounted drive. The Dot uses its writable drive. Revision-specific Dot firmware is blocked if SidePulse cannot verify the required hardware revision. Keep the device connected during the transfer and for at least ten seconds after it finishes. Reconnect it, then check the firmware version in Devices. If the transfer reports an error after sending data, check the installed version before trying again.
+In **Devices**, choose **Check firmware** to verify the published package without installing it, or **Update firmware…** to transfer it to the selected device. Pro devices on firmware 1.1.0 and newer use the Pro control channel rather than storing the whole image on their small mounted drive. SidePulse checks the Pro’s receiver capacity and selects the newest verified release that fits. **Check firmware** shows which version fits before you install it. The Dot uses its writable drive. Revision-specific Dot firmware is blocked if SidePulse cannot verify the required hardware revision. Keep the device connected during the transfer and for at least ten seconds after it finishes. Reconnect it, then check the firmware version in Devices. If the transfer reports an error after sending data, check the installed version before trying again.
 
 ## Command line
 

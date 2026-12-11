@@ -1,7 +1,7 @@
 import Foundation
 import PulseCore
 
-private let versionBanner = "SidePulse 0.2.7"
+private let versionBanner = "SidePulse 0.2.8"
 
 enum Args {
   static var words = initial(CommandLine.arguments)

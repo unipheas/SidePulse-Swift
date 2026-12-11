@@ -84,7 +84,7 @@ struct DeviceManagement: View {
         if !phoneStatus.isEmpty { Text(phoneStatus).foregroundStyle(.secondary) }
       }
     }.formStyle(.grouped).onAppear(perform: reload)
-      .confirmationDialog("Install firmware on this SidePulse?", isPresented: $firmware.confirm) {
+      .confirmationDialog("Install compatible firmware on this SidePulse?", isPresented: $firmware.confirm) {
         Button("Install firmware") {
           Task { await firmware.install() }
         }

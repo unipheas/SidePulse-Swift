@@ -54,12 +54,16 @@ enum ReadChannel {
       else { throw PulseError("Invalid READ2ME status checksum or version.") }
     }
   }
-  static func upload(
-    _ payload: [UInt8], root: URL, firmware: Bool = false,
+  static func receiverStatus(_ root: URL) throws -> Status {
+    try withChannel(root) { _, status in try status() }
+  }
+
+  static func withChannel<T>(
+    _ root: URL,
     allocate: (UnsafeMutablePointer<UnsafeMutableRawPointer?>, Int, Int) -> Int32 = posix_memalign,
-    readBytes: (Int32, UnsafeMutableRawPointer, Int, off_t) -> Int = { pread($0, $1, $2, $3) },
-    rebootQuiet: () -> Void = { Thread.sleep(forTimeInterval: 5) }
-  ) throws {
+    readBytes: @escaping (Int32, UnsafeMutableRawPointer, Int, off_t) -> Int = { pread($0, $1, $2, $3) },
+    operation: ((Int) throws -> Void, () throws -> Status) throws -> T
+  ) throws -> T {
     let file = root.appendingPathComponent("setup.html")
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
     guard fd >= 0 else { throw PulseError("Cannot open the Pro read channel.") }
@@ -93,11 +97,21 @@ enum ReadChannel {
       try read(18)
       return try Status(Array(UnsafeRawBufferPointer(start: buffer, count: 512)))
     }
-    if firmware {
-      try uploadFirmware(
-        payload, read: read, status: status, wait: { usleep(10_000) }, rebootQuiet: rebootQuiet)
-    } else {
-      try upload(payload, read: read, status: status)
+    return try operation(read, status)
+  }
+  static func upload(
+    _ payload: [UInt8], root: URL, firmware: Bool = false,
+    allocate: (UnsafeMutablePointer<UnsafeMutableRawPointer?>, Int, Int) -> Int32 = posix_memalign,
+    readBytes: @escaping (Int32, UnsafeMutableRawPointer, Int, off_t) -> Int = { pread($0, $1, $2, $3) },
+    rebootQuiet: () -> Void = { Thread.sleep(forTimeInterval: 5) }
+  ) throws {
+    try withChannel(root, allocate: allocate, readBytes: readBytes) { read, status in
+      if firmware {
+        try uploadFirmware(
+          payload, read: read, status: status, wait: { usleep(10_000) }, rebootQuiet: rebootQuiet)
+      } else {
+        try upload(payload, read: read, status: status)
+      }
     }
   }
   static func upload(
@@ -144,15 +158,22 @@ enum ReadChannel {
     }
   }
 
+  static func checkFirmwareReceiver(_ status: Status, payloadSize: Int) throws {
+    guard status.data[9] != 2 else { throw PulseError("The Pro is validating another transfer.") }
+    guard payloadSize > 0, payloadSize <= Int(status.word(40)) else {
+      throw PulseError(
+        "Firmware image requires \(payloadSize) bytes, but this Pro receiver supports "
+          + "\(status.word(40)) bytes. Nothing was written.")
+    }
+  }
+
   static func uploadFirmware(
     _ payload: [UInt8], read: (Int) throws -> Void, status: () throws -> Status,
     uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     wait: () -> Void, rebootQuiet: () -> Void
   ) throws {
     let initial = try status()
-    guard initial.data[9] != 2, !payload.isEmpty, payload.count <= Int(initial.word(40)) else {
-      throw PulseError("Pro is busy or its firmware receiver has insufficient capacity.")
-    }
+    try checkFirmwareReceiver(initial, payloadSize: payload.count)
     try probe(initial, read: read, status: status, uptime: uptime, wait: wait)
     var id = UInt32.random(in: 1...UInt32.max)
     while id == initial.word(12) { id = UInt32.random(in: 1...UInt32.max) }

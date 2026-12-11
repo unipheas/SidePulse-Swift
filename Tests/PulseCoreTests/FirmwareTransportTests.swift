@@ -264,4 +264,68 @@ final class FirmwareTransportTests: IsolatedTests {
     }
   }
 
+
+  func testProSelectsNewestImageThatFitsItsRealReceiverLimit() async throws {
+    let device = try volume(version: "1.1.0")
+    let receiver = Receiver()
+    receiver.capacity = 147_456
+    let control = device.root.appendingPathComponent("setup.html")
+    let simulatedControlFile = Data(count: 18 * 512) + Data(receiver.sector())
+    try simulatedControlFile.write(to: control)
+    var archives = [String: Data]()
+    for (version, size) in [("1.1.18", 147_608), ("1.1.17", 146_240)] {
+      let folder = root.appendingPathComponent(version)
+      try Paths.directory(folder)
+      let documents = [
+        "FIRMWARE.BIN": Data(repeating: 42, count: size),
+        "README.txt": Data("SidePulse Pro firmware update - version \(version)\n".utf8),
+        "RELEASE_NOTES.txt": Data("fixture".utf8),
+      ]
+      let manifest = documents.keys.sorted().map { "\(Firmware.digest(documents[$0]!))  \($0)" }
+      for (name, data) in documents { try data.write(to: folder.appendingPathComponent(name)) }
+      try Data(manifest.joined(separator: "\n").utf8)
+        .write(to: folder.appendingPathComponent("SHA256SUMS.txt"))
+      let name = "sidepulse-pro-\(version)-ota.zip"
+      let zip = folder.appendingPathComponent(name)
+      try SystemCommand.run("/usr/bin/zip", ["-jq", zip.path] +
+        (Array(documents.keys) + ["SHA256SUMS.txt"]).map { folder.appendingPathComponent($0).path })
+      archives[version] = try Data(contentsOf: zip)
+    }
+    func download(_ address: String) throws -> Data {
+      if address.contains("api.github.com") {
+        return Data(#"[{"name":"v1.1.18"},{"name":"v1.1.17"}]"#.utf8)
+      }
+      let version = address.contains("v1.1.18/") ? "1.1.18" : "1.1.17"
+      let archive = try XCTUnwrap(archives[version])
+      if address.hasSuffix("SHA256SUMS.txt") {
+        return Data("\(Firmware.digest(archive))  sidepulse-pro-\(version)-ota.zip".utf8)
+      }
+      return archive
+    }
+    let plan = try await Firmware.upgrade(device, version: nil, file: nil, dryRun: true, fetch: download)
+    XCTAssertTrue(plan.contains("firmware 1.1.17"))
+    XCTAssertTrue(plan.contains("1.1.18 needs 147608 bytes"))
+    for (version, file): (String?, String?) in [
+      ("1.1.18", nil), (nil, root.appendingPathComponent("1.1.18/sidepulse-pro-1.1.18-ota.zip").path),
+    ] {
+      do {
+        _ = try await Firmware.upgrade(device, version: version, file: file, dryRun: false, fetch: download)
+        XCTFail("Unexpected write for an image that does not fit")
+      } catch { XCTAssertTrue(error.localizedDescription.contains("147608 bytes")) }
+    }
+    receiver.capacity = 146_239
+    try (Data(count: 18 * 512) + Data(receiver.sector())).write(to: control)
+    do {
+      _ = try await Firmware.upgrade(device, version: nil, file: nil, dryRun: true, fetch: download)
+      XCTFail("Neither image fits")
+    } catch { XCTAssertTrue(error.localizedDescription.contains("No compatible firmware")) }
+    receiver.state = 2
+    try (Data(count: 18 * 512) + Data(receiver.sector())).write(to: control)
+    do {
+      _ = try await Firmware.upgrade(device, version: nil, file: nil, dryRun: true, fetch: download)
+      XCTFail("Busy Pro must not skip to a smaller image")
+    } catch { XCTAssertTrue(error.localizedDescription.contains("validating another transfer")) }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: device.root.appendingPathComponent("FIRMWARE.BIN").path))
+  }
+
 }
