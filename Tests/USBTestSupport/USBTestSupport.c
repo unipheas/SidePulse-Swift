@@ -43,6 +43,11 @@ static IOReturn request(void *self, IOUSBDevRequestTO *req) {
             req->wLenDone = req->wLength;
             return scenario == 15 ? kIOReturnError : kIOReturnSuccess;
         }
+        if (req->bmRequestType == 0xc0 && req->bRequest == 0x54 && req->wValue == 0 && req->wLength == 48) {
+            uint8_t info[48] = {'S', 'P', 'I', '1', 1, 2, 2, 3, 0xdd, 1, 0, 0, '1', '.', '1', '.', '1', '4'};
+            memcpy(req->pData, info, sizeof(info)); req->wLenDone = 48;
+            return scenario == 14 ? kIOReturnError : kIOReturnSuccess;
+        }
         if (req->bmRequestType == 0xc0 && req->bRequest == 0x51 && req->wLength == 16) {
             uint8_t status[16] = {'S', 'P', 'C', '2', dot_id & 255, dot_id >> 8, dot_id ? 3 : 0, 0,
                 dot_size & 255, dot_size >> 8, dot_size & 255, dot_size >> 8, dot_id ? 1 : 0};

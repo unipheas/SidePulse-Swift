@@ -109,10 +109,10 @@ final class FirmwareTransportTests: IsolatedTests {
     try previous.write(to: file)
     let image = Data((0..<147_608).map { UInt8(truncatingIfNeeded: $0) })
     let receiver = Receiver()
-    try Firmware.transfer(image, to: device) { payload, root in
+    try Firmware.transfer(image, to: device, proUpload: { payload, root in
       XCTAssertEqual(root, device.root)
       try receiver.upload(payload)
-    }
+    })
     XCTAssertEqual(try Data(contentsOf: file), previous)
     XCTAssertEqual(receiver.received, Array(image))
     XCTAssertEqual(receiver.finalFrames, 1)
@@ -189,15 +189,79 @@ final class FirmwareTransportTests: IsolatedTests {
   func testProFailureDoesNotFallBackToWritingDrive() throws {
     let device = try volume(version: "1.1.0")
     let target = device.root.appendingPathComponent("FIRMWARE.BIN")
-    XCTAssertThrowsError(try Firmware.transfer(Data([123]), to: device) { _, _ in
+    XCTAssertThrowsError(try Firmware.transfer(Data([123]), to: device, proUpload: { _, _ in
       throw PulseError("fixture")
-    }) {
+    })) {
       XCTAssertTrue($0.localizedDescription.contains("check its version before retrying"))
     }
     XCTAssertThrowsError(try Firmware.transfer(Data([123]), to: device)) {
       XCTAssertTrue($0.localizedDescription.contains("Cannot open the Pro read channel"))
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+  }
+
+
+  func testEveryDotUpdateSourceBlocksUnknownOrMismatchedRevisionBeforeWriting() async throws {
+    let device = try volume("Dot", version: "1.1.14")
+    let payload = Data([9, 8, 7])
+    let contents = [
+      "FIRMWARE.BIN": payload,
+      "README.txt": Data(("SidePulse Dot firmware update - version 1.1.17\n"
+        + "For Dot hardware revision 2 only.\n").utf8),
+      "RELEASE_NOTES.txt": Data("Fixture".utf8),
+    ]
+    let sums = contents.keys.sorted().map { "\(Firmware.digest(contents[$0]!))  \($0)" }
+    for (name, data) in contents { try data.write(to: root.appendingPathComponent(name)) }
+    try Data(sums.joined(separator: "\n").utf8)
+      .write(to: root.appendingPathComponent("SHA256SUMS.txt"))
+    let zip = root.appendingPathComponent("sidepulse-dot-1.1.17-ota.zip")
+    try SystemCommand.run("/usr/bin/zip", ["-jq", zip.path] +
+      (Array(contents.keys) + ["SHA256SUMS.txt"]).map { root.appendingPathComponent($0).path })
+    let archive = try Data(contentsOf: zip)
+    let destination = device.root.appendingPathComponent("FIRMWARE.BIN")
+    let before = Data([0x42])
+    try before.write(to: destination)
+    func fetch(_ address: String) throws -> Data {
+      if address.contains("api.github.com") { return Data(#"[{"name":"v1.1.17"}]"#.utf8) }
+      if address.hasSuffix("SHA256SUMS.txt") {
+        return Data("\(Firmware.digest(archive))  \(zip.lastPathComponent)".utf8)
+      }
+      return archive
+    }
+    for (version, file): (String?, String?) in [(nil, nil), ("1.1.17", nil), (nil, zip.path)] {
+      for revision: Int? in [nil, 1, 3] {
+        for dry in [false, true] {
+          do {
+            _ = try await Firmware.upgrade(
+              device, version: version, file: file, dryRun: dry, fetch: fetch,
+              dotRevision: { _ in revision })
+            XCTFail("Unexpected approval for \(String(describing: revision))")
+          } catch { XCTAssertTrue(error.localizedDescription.contains("Nothing was written")) }
+          XCTAssertEqual(try Data(contentsOf: destination), before)
+        }
+      }
+    }
+    do {
+      _ = try await Firmware.upgrade(device, version: nil, file: zip.path, dryRun: true)
+      XCTFail("A fixture volume cannot provide a hardware revision")
+    } catch { XCTAssertTrue(error.localizedDescription.contains("does not report")) }
+    _ = try await Firmware.upgrade(
+      device, version: nil, file: zip.path, dryRun: false, fetch: fetch, dotRevision: { _ in 2 })
+    XCTAssertEqual(try Data(contentsOf: destination), payload)
+  }
+
+  func testDotRevisionPolicyRejectsAmbiguousDeclarations() throws {
+    XCTAssertNil(try Firmware.requiredDotRevision(version: "1.1.14", readme: "Old image"))
+    XCTAssertEqual(try Firmware.requiredDotRevision(version: "1.1.17", readme: ""), 2)
+    XCTAssertEqual(
+      try Firmware.requiredDotRevision(version: "1.1.19", readme: "For Dot hardware revision 3 only."), 3)
+    for (version, docs) in [
+      ("1.1.17", "For Dot hardware revision 1 only."),
+      ("1.1.19", ""),
+      ("1.1.19", "Hardware revision is uncertain"),
+    ] {
+      XCTAssertThrowsError(try Firmware.requiredDotRevision(version: version, readme: docs))
+    }
   }
 
 }

@@ -2,6 +2,31 @@ import Foundation
 import USBControl
 
 enum DotChannel {
+  // InteliWEAR SPI1 GET_DEVICE_INFO, bound to the mounted drive and its identity.
+  static func firmwareRevision(
+    _ device: Device, connect: (String) -> OpaquePointer? = { pulse_usb_connect($0) }
+  ) -> Int? {
+    guard let usb = connect(device.root.path) else { return nil }
+    defer { pulse_usb_release(usb) }
+    var raw = [UInt8](repeating: 0, count: 48)
+    guard pulse_usb_transfer(usb, 0xc0, 0x54, 0, &raw, 48) != 0 else { return nil }
+    return firmwareRevision(raw, matching: device)
+  }
+
+  static func firmwareRevision(_ raw: [UInt8], matching device: Device) -> Int? {
+    guard raw.count == 48, raw.prefix(4).elementsEqual("SPI1".utf8), raw[4] == 1,
+      (1...3).contains(raw[5]), [2, 4].contains(raw[6]), raw[7] & 0xf8 == 0,
+      raw[43...].allSatisfy({ $0 == 0 })
+    else { return nil }
+    let serial = raw[8..<12].enumerated().reduce(UInt32(0)) {
+      $0 | (UInt32($1.element) << ($1.offset * 8))
+    }
+    let version = String(bytes: raw[12..<44].prefix { $0 != 0 }, encoding: .ascii)
+    guard serial != 0, String(format: "SPD-%06u", serial) == device.serial, version == device.firmware
+    else { return nil }
+    return Int(raw[5])
+  }
+
   static func upload(
     _ bytes: [UInt8], root: URL,
     connect: (String) -> OpaquePointer? = { pulse_usb_connect($0) }

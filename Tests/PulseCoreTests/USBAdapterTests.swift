@@ -21,6 +21,20 @@ final class USBAdapterTests: XCTestCase {
     }
     XCTAssertThrowsError(try DotChannel.upload([1], root: root, connect: { _ in nil }))
   }
+  func testFirmwareRevisionReadsAndReleasesOnlyTheSelectedDot() {
+    let root = URL(fileURLWithPath: "/tmp")
+    let good = Device(root: root, model: "Dot", firmware: "1.1.14", serial: "SPD-000477")
+    XCTAssertEqual(DotChannel.firmwareRevision(good) { path in
+      XCTAssertEqual(path, root.path)
+      return test_dot_connection(0)
+    }, 2)
+    XCTAssertEqual(test_usb_release_count(), 1)
+    XCTAssertNil(DotChannel.firmwareRevision(good) { _ in test_dot_connection(1) })
+    XCTAssertEqual(test_usb_release_count(), 1)
+    let stale = Device(root: root, model: "Dot", firmware: "1.1.0", serial: "SPD-000477")
+    XCTAssertNil(DotChannel.firmwareRevision(stale) { _ in test_dot_connection(0) })
+    XCTAssertNil(DotChannel.firmwareRevision([], matching: good))
+  }
   func testRawSizingRejectsCharacterDeviceWithoutDiskGeometry() {
     let fd = open("/dev/null", O_RDONLY)
     defer { close(fd) }

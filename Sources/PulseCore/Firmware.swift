@@ -34,7 +34,9 @@ public enum Firmware {
     }
     return data
   }
-  static func verifyZIP(_ file: URL, device: Device) throws -> (version: String, payload: Data) {
+  static func verifyZIP(_ file: URL, device: Device) throws
+    -> (version: String, payload: Data, dotRevision: Int?)
+  {
     let name = file.deletingPathExtension().lastPathComponent
     let pattern = "^sidepulse-" + device.model.lowercased() + #"-[0-9]+\.[0-9]+\.[0-9]+-ota$"#
     guard name.range(of: pattern, options: .regularExpression) != nil, file.pathExtension == "zip",
@@ -62,13 +64,50 @@ public enum Firmware {
       contents[entry] = data
     }
     let hashes = try checksums(contents["SHA256SUMS.txt"]!)
+    let readme = String(decoding: contents["README.txt"]!, as: UTF8.self)
     guard Set(hashes.keys) == required.subtracting(["SHA256SUMS.txt"]),
       hashes.allSatisfy({ digest(contents[$0.key]!) == $0.value }),
-      String(decoding: contents["README.txt"]!, as: UTF8.self).split(whereSeparator: \.isNewline)
-        .first == "SidePulse \(device.model) firmware update - version \(version)",
+      readme.split(whereSeparator: \.isNewline).first == "SidePulse \(device.model) firmware update - version \(version)",
       let payload = contents["FIRMWARE.BIN"], !payload.isEmpty
     else { throw PulseError("Invalid checksum, model or firmware version.") }
-    return (version, payload)
+    return (
+      version, payload,
+      device.model == "Dot" ? try requiredDotRevision(version: version, readme: readme) : nil
+    )
+  }
+  static func requiredDotRevision(version: String, readme: String) throws -> Int? {
+    let declared = readme.split(whereSeparator: \.isNewline).filter {
+      $0.lowercased().contains("hardware revision")
+    }
+    if version == "1.1.17" { // Manufacturer release notes explicitly restrict this release.
+      if declared.isEmpty || declared == ["For Dot hardware revision 2 only."] { return 2 }
+    } else if declared.isEmpty {
+      // Known older official packages did not specify a board revision.
+      if version.compare("1.1.17", options: .numeric) == .orderedAscending { return nil }
+    } else if declared.count == 1, let line = declared.first,
+      let digit = line.range(of: #"(?<=^For Dot hardware revision )[123](?= only\.$)"#,
+                             options: .regularExpression),
+      let revision = Int(line[digit])
+    {
+      return revision
+    }
+    throw PulseError("The Dot firmware package does not declare a supported hardware revision.")
+  }
+
+  static func checkDotRevision(
+    _ expected: Int?, device: Device, detect: (Device) -> Int?
+  ) throws {
+    guard let expected else { return }
+    guard let actual = detect(device) else {
+      throw PulseError(
+        "Firmware package verified, but this Dot does not report its hardware revision. "
+          + "This update requires revision \(expected). Nothing was written.")
+    }
+    guard actual == expected else {
+      throw PulseError(
+        "Firmware package verified, but this Dot is revision \(actual). "
+          + "This update requires revision \(expected). Nothing was written.")
+    }
   }
   public static func upgrade(_ device: Device, version: String?, file: String?, dryRun: Bool)
     async throws -> String
@@ -78,7 +117,8 @@ public enum Firmware {
   }
   static func upgrade(
     _ device: Device, version: String?, file: String?, dryRun: Bool,
-    fetch: (String) async throws -> Data
+    fetch: (String) async throws -> Data,
+    dotRevision: (Device) -> Int? = { DotChannel.firmwareRevision($0) }
   ) async throws -> String {
     guard file == nil || version == nil else { throw PulseError("Choose a version or a file.") }
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -127,6 +167,9 @@ public enum Firmware {
       throw PulseError("Firmware downgrade refused.")
     }
     if dryRun {
+      if verified.version != device.firmware {
+        try checkDotRevision(verified.dotRevision, device: device, detect: dotRevision)
+      }
       return "Verified SidePulse \(device.model) firmware \(verified.version) (dry run)."
     }
     if verified.version == device.firmware {
@@ -138,19 +181,22 @@ public enum Firmware {
       IOPMAssertionLevel(kIOPMAssertionLevelOn), "SidePulse firmware transfer" as CFString,
       &assertion) == kIOReturnSuccess
     defer { if held { IOPMAssertionRelease(assertion) } }
-    try transfer(verified.payload, to: device)
+    try transfer(verified.payload, to: device, preflight: {
+      try checkDotRevision(verified.dotRevision, device: device, detect: dotRevision)
+    })
     return
       "Firmware transferred. Leave the device connected for at least ten seconds, reconnect, then check its firmware version."
   }
 
   static func transfer(
-    _ payload: Data, to device: Device,
+    _ payload: Data, to device: Device, preflight: () throws -> Void = {},
     proUpload: ([UInt8], URL) throws -> Void = { try ReadChannel.upload($0, root: $1, firmware: true) }
   ) throws {
     try withLock(device.writeLock) {
       guard try Device.inspect(device.root, fileName: device.programFile) == device else {
         throw PulseError("Device changed during verification.")
       }
+      try preflight()
       // The Pro's emulated FAT volume can be smaller than its firmware receiver.
       // Select the control channel before touching FIRMWARE.BIN on supported Pro firmware.
       if device.model == "Pro",
